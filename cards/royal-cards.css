@@ -1,0 +1,61 @@
+.cards-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 3.2fr) minmax(0, 1fr); gap: 12px; align-items: start; margin-block: 12px; }
+.cards-layout aside, .cards-center { min-width: 0; }
+.cards-sidebar, .cards-coach { padding: 10px; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 8px; overflow-wrap: anywhere; }
+.cards-sidebar summary { color: var(--gold); cursor: pointer; }
+.cards-sidebar .readings { display: block; font-size: .88rem; }
+.cards-sidebar .readings dd { margin-bottom: .45rem; }
+.cards-sidebar svg { color: var(--gold); width: 100%; }
+.cards-sidebar .table-wrap { margin-top: 8px; }
+.cards-options { margin-block: 8px; }
+.cards-options label { display: inline-flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+.cards-options input[type=range] { width: 6rem; }
+.cards-center input[type=number] { width: 7rem; font-size: 16px; }
+.cards-felt { display: grid; justify-items: center; gap: 10px; padding: 12px; border: 2px solid var(--gold); border-radius: 24px; background: radial-gradient(ellipse at top, #203f77, #0d1b3c 75%); text-align: center; margin-bottom: 10px; }
+.cards-felt h3, .cards-felt p { margin: 3px 0; }
+.cards-opponents, .cards-hands { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; width: 100%; }
+.card-row { display: flex; justify-content: center; gap: 4px; padding: 3px; }
+.card-face { display: block; width: clamp(29px, 6vw, 66px); aspect-ratio: 2.5 / 3.5; object-fit: fill; border-radius: 4px; background: white; }
+.cards-opponents .card-face { width: clamp(22px, 4vw, 46px); }
+.card-face.best { outline: 2px solid var(--gold); box-shadow: 0 0 7px var(--gold); }
+.card-seat { min-width: 0; padding: 4px; border: 1px solid transparent; border-radius: 8px; }
+.card-seat.current { border-color: var(--gold); background: #254675; }
+.card-seat.folded { opacity: .63; }
+.card-row button { padding: 2px; min-height: 0; }
+.card-row button[aria-pressed=true] { border-color: var(--gold); transform: translateY(-4px); }
+.cards-chips button { min-width: 44px; border: 2px dashed #7ca1db; border-radius: 100px; }
+.cards-chips button:nth-child(3n+2) { border-color: #e2467c; }
+.cards-chips button:nth-child(3n+3) { border-color: #78ba9b; }
+.cards-chips button:nth-child(n+12) { border-color: var(--gold); }
+.cards-chips button:last-child { border-color: #a7ebff; box-shadow: inset 0 0 7px #45758d; }
+#cards-content { --deal: 300ms; --flip: 250ms; --split: 400ms; --chip: 200ms; --highlight: 300ms; --payout: 600ms; }
+#cards-content[data-speed=fast] { --deal: 100ms; --flip: 80ms; --split: 120ms; --chip: 70ms; --highlight: 100ms; --payout: 150ms; }
+#cards-content[data-speed=instant] { --deal: 0ms; --flip: 0ms; --split: 0ms; --chip: 0ms; --highlight: 0ms; --payout: 0ms; }
+#cards-content[data-effect=deal] .card-face { animation: cards-deal var(--deal) ease-out; }
+#cards-content[data-effect=split] .cards-hands { animation: cards-deal var(--split) ease-out; }
+#cards-content[data-effect=highlight] .current { animation: cards-glow var(--highlight) ease-out; }
+#cards-content[data-effect=chip] .cards-balance { animation: cards-glow var(--chip) ease-out; }
+#cards-content[data-effect=payout] .cards-center [role=status] { animation: cards-glow var(--payout) ease-out; }
+#cards-content[data-effect=payout] .card-face { animation: cards-flip var(--flip) ease-out; }
+@keyframes cards-deal { from { opacity: 0; transform: translateY(-11px); } }
+@keyframes cards-glow { from { color: var(--gold); filter: brightness(1.38); } }
+@keyframes cards-flip { from { transform: scaleX(.3); } }
+@media (max-width: 760px) {
+  .cards-layout { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .cards-center { grid-column: 1 / -1; grid-row: 1; }
+  .cards-opponents { gap: 3px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #cards-content * { animation-duration: 0ms !important; }
+}
+@media (min-width: 1000px) {
+  .cards-poker-felt { grid-template-columns: minmax(0, 1fr) minmax(0, 1.9fr) minmax(0, 1fr); align-items: center; }
+  .cards-poker-felt .cards-opponents { display: contents; }
+  .cards-poker-felt .cards-opponents .card-row { flex-wrap: wrap; }
+  .cards-poker-felt .cards-opponents > :nth-child(1) { grid-area: 1 / 2; }
+  .cards-poker-felt .cards-opponents > :nth-child(2) { grid-area: 1 / 1; }
+  .cards-poker-felt .cards-opponents > :nth-child(3) { grid-area: 1 / 3; }
+  .cards-poker-felt .cards-opponents > :nth-child(4) { grid-area: 2 / 1; }
+  .cards-poker-felt .cards-opponents > :nth-child(5) { grid-area: 2 / 3; }
+  .cards-poker-felt .cards-board { grid-area: 2 / 2; }
+  .cards-poker-felt .cards-player { grid-area: 3 / 1 / 4 / -1; }
+}

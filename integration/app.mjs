@@ -2,11 +2,12 @@ import { createCasino } from '../finance/casino.mjs';
 import { mountRoyal } from '../royal-ui.mjs';
 import { fromCommittedMatch } from '../broadcast/index.mjs';
 import { mountBroadcastView } from '../broadcast/view.mjs';
+import { cardsView } from '../cards/view.mjs';
 import { footballView } from './football-view.mjs';
 import { element as el, button, money, stageName } from './ui.mjs';
 
 const $ = (id) => document.getElementById(id);
-const views = new Set(['menu', 'family', 'football', 'watch']);
+const views = new Set(['menu', 'family', 'football', 'watch', 'cards']);
 const walletFields = ['balance', 'available', 'reserved', 'debt', 'capital'];
 let storage;
 try { storage = localStorage; } catch { /* Optional display settings only. */ }
@@ -43,9 +44,14 @@ async function main() {
   telegram?.ready?.();
   telegram?.expand?.();
   const casino = await createCasino(String(telegram?.initDataUnsafe?.user?.id || 'local'));
+  if (route().view !== 'cards') await casino.royalCards();
   let state;
   let current;
   let royal;
+  const cards = cardsView($('cards-content'), casino, { onWallet: wallet, storage });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && current?.view === 'cards') void cards.refresh();
+  });
   let matchView;
   let generation = 0;
   let busy = false;
@@ -81,6 +87,8 @@ async function main() {
       if (!royal) royal = mountRoyal(casino, { onWallet: wallet });
       else await (await royal).refresh();
       await royal;
+    } else if (destination.view === 'cards') {
+      await cards.refresh();
     } else if (destination.view === 'watch') {
       const { t, stage, match, autoplay } = destination;
       const summaryLink = $('watch-summary');

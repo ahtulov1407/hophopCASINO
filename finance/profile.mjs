@@ -1,3 +1,4 @@
+import { validateCards } from '../cards/state.mjs';
 import { marketCategory, winningMarkets } from './bets.mjs';
 import { potentialPayout } from './payout.mjs';
 import { openLedger } from './wallet.mjs';
@@ -112,6 +113,7 @@ export function validateProfile(profile, wallet, entries) {
     }
   }
   assert(reserved === wallet.reserved && operations.size === 0);
+  validateCards(profile, entries);
 }
 
 export function validateSnapshot(snapshot, user) {

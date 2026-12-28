@@ -1,3 +1,4 @@
+import { cardRequest, hasCardRound, hideCards } from '../cards/state.mjs';
 import { advanceStage, createTournament, prepareStage, tournamentTables } from '../football/index.mjs';
 import { royalCost, royalDraw, royalPayout } from '../royal-family.mjs';
 import { exportSnapshot, readBackup } from '../storage/backup.mjs';
@@ -12,6 +13,11 @@ const million = 1_000_000n;
 const read = (value) => ({ value, changed: false });
 const write = (value) => ({ value, changed: true });
 const watchRequired = 'Завершите или пропустите текущую трансляцию.';
+
+function assertBackupAvailable(profile) {
+  assertRevealed(profile);
+  if (hasCardRound(profile)) throw new Error('Сначала завершите раздачу Royal Cards.');
+}
 
 function assertRevealed(profile) {
   if (profile?.pendingReveal) throw new Error(watchRequired);
@@ -118,10 +124,13 @@ export async function createCasino(user, {
       });
     },
     snapshot,
+    royalCards(request) {
+      return run((profile, ledger) => cardRequest(profile, ledger, visibleWallet(profile, ledger.wallet), request));
+    },
     presentation() {
       return run((profile, ledger, entries) => read(profile.pendingReveal
         ? { profile: { wallet: visibleWallet(profile, ledger.wallet), pendingReveal: profile.pendingReveal } }
-        : { profile, journal: [...entries, ...ledger.appended] }));
+        : { profile: hideCards(profile), journal: [...entries, ...ledger.appended] }));
     },
     createChampionship(format, roster, baseStake = 1n) {
       whole(baseStake);
@@ -275,17 +284,17 @@ export async function createCasino(user, {
     },
     async exportBackup() {
       const state = await snapshot();
-      assertRevealed(state.profile);
+      assertBackupAvailable(state.profile);
       return exportSnapshot(state);
     },
     async importBackup(text, confirm) {
-      await run((profile) => { assertRevealed(profile); return read(null); });
+      await run((profile) => { assertBackupAvailable(profile); return read(null); });
       const incoming = await readBackup(text, user);
-      assertRevealed(incoming.profile);
+      assertBackupAvailable(incoming.profile);
       if (typeof confirm !== 'function' || await confirm({
         user, wallet: incoming.profile.wallet, entries: incoming.journal.length,
       }) !== true) return false;
-      await replaceBackup(db, user, incoming, assertRevealed);
+      await replaceBackup(db, user, incoming, assertBackupAvailable);
       return true;
     },
   };

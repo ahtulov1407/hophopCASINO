@@ -55,7 +55,11 @@ function seal(previous, entry) {
   const data = JSON.stringify([previous, entry.id, entry.user, entry.type, entry.game, entry.operation,
     entry.delta.balance.toString(), entry.delta.debt.toString(), entry.delta.reserved.toString(),
     entry.seq, entry.at, entry.version]);
-  // Detect accidental journal edits. This checksum is not an authenticity proof.
+  return storageChecksum(data);
+}
+
+// Detect accidental storage edits without treating the checksum as authentication.
+export function storageChecksum(data) {
   let checksum = 2166136261;
   for (let i = 0; i < data.length; i++) checksum = Math.imul(checksum ^ data.charCodeAt(i), 16777619);
   return (checksum >>> 0).toString(16).padStart(8, '0');
