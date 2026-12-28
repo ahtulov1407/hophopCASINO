@@ -1,1 +1,70 @@
-<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Royal Family</title><script src="https://telegram.org/js/telegram-web-app.js"></script><style>body{font:16px system-ui;background:#17231e;color:#eee;max-width:760px;margin:auto;padding:16px}button,select,input{font:inherit;padding:10px;margin:4px;background:#eee;color:#222;border-radius:6px;border:0}#board{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin:16px 0}.cell{display:grid;place-items:center;aspect-ratio:1;background:#304239;border:1px solid #68786b;border-radius:5px;font-size:clamp(16px,5vw,36px)}pre{white-space:pre-wrap;overflow-wrap:anywhere}button:disabled{opacity:.5}</style><h1>Royal Family</h1><p>Демонстрационная игра. Только виртуальные деньги, без покупки и вывода.</p><div id="account"></div><label>Линии <select id="mode"><option>5</option><option>10</option><option selected>25</option><option>50</option><option>100</option></select></label><label>Ставка на линию <select id="stake"></select></label><p id="cost"></p><div id="board"></div><button id="spin" disabled>Вращение</button><button id="loan" disabled>Виртуальный заём</button><button id="repay" disabled>Вернуть долг</button><p id="result" role="status"></p><details><summary>История операций</summary><pre id="history"></pre></details><p id="storage"></p><script type="module" src="./royal-ui.mjs"></script></html>
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a1125">
+  <title>Royal Casino</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="./broadcast/demo.css">
+  <link rel="stylesheet" href="./integration/royal.css">
+  <script type="module" src="./integration/app.mjs"></script>
+</head>
+<body>
+  <main>
+    <header class="masthead">
+      <a class="brand" href="?view=menu" data-view="menu">Royal Casino</a>
+      <nav aria-label="Игры">
+        <a href="?view=family" data-view="family">Royal Family</a>
+        <a href="?view=football" data-view="football">Royal Football</a>
+      </nav>
+    </header>
+    <section class="panel wallet" aria-label="Единый кошелёк">
+      <div><span>Баланс</span><strong id="wallet-balance">—</strong></div>
+      <div><span>Доступно</span><strong id="wallet-available">—</strong></div>
+      <div><span>Резерв</span><strong id="wallet-reserved">—</strong></div>
+      <div><span>Долг</span><strong id="wallet-debt">—</strong></div>
+      <div><span>Капитал</span><strong id="wallet-capital">—</strong></div>
+    </section>
+    <p id="app-status" class="notice" role="status">Загрузка кошелька…</p>
+    <section id="screen-menu" class="screen" hidden>
+      <h1>Главное меню</h1>
+      <p class="muted">Только виртуальные доллары, без покупки и вывода.</p>
+      <div class="game-grid">
+        <a class="panel game-entry" href="?view=family" data-view="family">
+          <strong>Royal Family</strong><span>Вращения и виртуальные займы</span>
+        </a>
+        <a class="panel game-entry" href="?view=football" data-view="football">
+          <strong>Royal Football</strong><span>Чемпионаты, ставки и трансляции</span>
+        </a>
+      </div>
+    </section>
+    <section id="screen-family" class="screen royal-family" hidden>
+      <h1>Royal Family</h1>
+      <p>Демонстрационная игра. Только виртуальные деньги, без покупки и вывода.</p>
+      <div id="account"></div>
+      <label>Линии <select id="mode"><option>5</option><option>10</option><option selected>25</option><option>50</option><option>100</option></select></label>
+      <label>Ставка на линию <select id="stake"></select></label>
+      <p id="cost"></p>
+      <div id="board"></div>
+      <button id="spin" disabled>Вращение</button>
+      <button id="loan" disabled>Виртуальный заём</button>
+      <button id="repay" disabled>Вернуть долг</button>
+      <p id="result" role="status"></p>
+      <details><summary>История операций</summary><pre id="history"></pre></details>
+      <p id="storage"></p>
+    </section>
+    <section id="screen-football" class="screen" hidden>
+      <h1>Royal Football</h1>
+      <div id="football-content"></div>
+    </section>
+    <section id="screen-watch" class="screen" hidden>
+      <header class="heading">
+        <h1>Royal Football</h1>
+        <a id="watch-summary" class="button" href="?view=football" data-view="football">К итогам этапа</a>
+      </header>
+      <div id="watch-content"></div>
+    </section>
+  </main>
+</body>
+</html>

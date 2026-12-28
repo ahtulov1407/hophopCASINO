@@ -22,39 +22,7 @@
         </select>
       </label>
     </header>
-    <section class="scoreboard panel" aria-label="Табло">
-      <div id="home" class="team"></div>
-      <div class="score">
-        <span id="phase" class="phase">Загрузка</span>
-        <output id="score" aria-label="Текущий счёт">0 : 0</output>
-        <span id="penalty-score" class="penalty" hidden></span>
-      </div>
-      <div id="away" class="team away"></div>
-    </section>
-    <div class="broadcast">
-      <section class="panel stage" aria-label="Матч">
-        <canvas id="pitch" width="678" height="456" role="img"
-          aria-label="Футбольное поле, вид сверху, две команды по 11 игроков и мяч"></canvas>
-        <div class="controls">
-          <button id="play" class="primary" disabled>Начать</button>
-          <button id="pause" disabled>Пауза</button>
-          <button id="skip" disabled>Пропустить показ</button>
-          <span class="audio-controls">
-            <label><input id="sound" type="checkbox"> Звук</label>
-            <label class="volume">Громкость <input id="volume" type="range" min="0" max="100" aria-label="Громкость"></label>
-          </span>
-        </div>
-        <p id="status" role="status">Загрузка стенда…</p>
-      </section>
-      <section class="panel commentary" aria-label="Ход матча">
-        <h2>Ход матча</h2>
-        <ol id="comments" aria-live="polite"></ol>
-      </section>
-    </div>
-    <section class="panel statistics" aria-label="Статистика">
-      <h2>Статистика</h2>
-      <div id="stats" class="stats-grid"></div>
-    </section>
+    <div id="broadcast-view"></div>
   </main>
 </body>
 </html>

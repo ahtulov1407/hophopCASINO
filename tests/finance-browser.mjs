@@ -7,7 +7,7 @@ import test, { after, before } from 'node:test';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const root = new URL('../', import.meta.url).pathname;
-const mime = { '.mjs': 'text/javascript', '.csv': 'text/csv', '.html': 'text/html' };
+const mime = { '.mjs': 'text/javascript', '.csv': 'text/csv', '.html': 'text/html', '.css': 'text/css' };
 const server = createServer(async (req, res) => {
   const { pathname } = new URL(req.url, 'http://localhost');
   if (pathname === '/lab') {
@@ -105,7 +105,7 @@ test('IndexedDB migration, fresh balance, wallet cache repair, journal damage an
     await rejects(() => fresh.royalLoan(), /Incomplete/);
     db.close(); a.close(); b.close(); fresh.close();
   });
-  await page.goto(origin + '/index.html');
+  await page.goto(origin + '/index.html?view=family');
   await page.waitForFunction(() => document.getElementById('account').textContent.includes('251'));
   assert.equal(await page.locator('#board .cell').count(), 40);
   assert.match(await page.locator('#history').textContent(), /Вращение/);
