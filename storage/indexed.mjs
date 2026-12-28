@@ -79,8 +79,9 @@ export async function transaction(db, work) {
   }
 }
 
-export async function access(db, user, legacy, validate, action) {
-  return transaction(db, async (profiles, history) => {
+export async function access(db, user, legacy, validate, action, onCommit) {
+  let changed = false;
+  const value = await transaction(db, async (profiles, history) => {
     const [existing, entries] = await Promise.all([
       request(profiles.get(user)), request(history.getAll(journalRange(user))),
     ]);
@@ -103,11 +104,14 @@ export async function access(db, user, legacy, validate, action) {
     profile.journalHead = ledger.head;
     if (result.changed || repair || appended.length) {
       validate(profile, profile.wallet, [...entries, ...appended]);
+      changed = true;
       profiles.put(profile);
       for (const entry of appended) history.add(entry);
     }
     return result.value;
   });
+  if (changed) onCommit?.();
+  return value;
 }
 
 export async function replaceBackup(db, user, snapshot, beforeReplace) {

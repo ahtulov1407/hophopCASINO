@@ -326,3 +326,67 @@ for (const [format, matches, stages] of [['world', 104, 9], ['champions', 167, 1
     console.log(`${format}: ${JSON.stringify(measured)}`);
   });
 }
+
+test('Royal Family R03 shares the existing bank and settles each operation once', async (t) => {
+  const { page, context } = await laboratory(t);
+  await context.route('https://telegram.org/**', (route) => route.abort());
+  await page.evaluate(async () => {
+    localStorage.setItem('royal-family-v1-local', JSON.stringify({ balance: 450, debt: 0, history: [] }));
+    localStorage.setItem('royal-family-r03-test-local', '{"balance":"999999","debt":"17","history":[]}');
+    const casino = await createCasino('local');
+    const other = await createCasino('local');
+    const { connectRoyalBank } = await import('/royal-slots/bank.mjs');
+    const r03 = await connectRoyalBank('local');
+
+    check((await r03.account()).wallet.balance === 450n, 'Existing casino account');
+    localStorage.setItem('royal-family-v1-12345', JSON.stringify({ balance: 450, debt: 0, history: [] }));
+    const withoutDebt = await connectRoyalBank('12345');
+    const free = await withoutDebt.spin('first', 10, 5);
+    check(free.interest === 0n && free.wallet.debt === 0n, 'No interest without debt');
+    check(free.wallet.balance === 400n + free.payout, 'Debit and payout settled in whole dollars');
+
+    const [loan, duplicateLoan] = await Promise.all([
+      r03.loan('loan'), other.bank.loan('loan'),
+    ]);
+    check(!loan.duplicate && duplicateLoan.duplicate && duplicateLoan.wallet.debt === 1_000_000n, 'Loan once across connections');
+    const unsettled = await casino.snapshot();
+    await rejects(() => casino.bank.settleSpin('royal-family', 'aborted', 20n, () => ({ payout: -1n })), /Expected whole/);
+    check((await casino.snapshot()).journal.length === unsettled.journal.length, 'Failed outcome leaves no debit');
+    const [spin, replay] = await Promise.all([
+      r03.spin('second', 25, 5), r03.spin('second', 25, 5),
+    ]);
+    check(spin.interest === 2n && replay.duplicate, '1% rounds upward and the operation is not repeated');
+    const settled = await other.snapshot();
+    const rows = settled.journal.filter((entry) => entry.operation === 'second');
+    check(rows.filter((entry) => entry.type === 'GAME_DEBIT').length === 1 &&
+      rows.filter((entry) => entry.type === 'GAME_PAYOUT').length === Number(spin.payout > 0n) &&
+      rows.filter((entry) => entry.delta.debt === 2n).length === 1, 'Atomic shared journal');
+    check(settled.profile.wallet.balance === loan.wallet.balance - 125n + spin.payout &&
+      settled.profile.wallet.debt === 1_000_002n, 'Shared balance and debt');
+    const repaid = await r03.repay('repayment', 500n);
+    const replayRepay = await other.bank.repay('repayment', 500n);
+    check(repaid.wallet.debt === 999_502n && replayRepay.duplicate, 'Repayment once');
+    await rejects(() => r03.repay('repayment', 501n), /already in use/);
+    check(localStorage.getItem('royal-family-r03-test-local') === '{"balance":"999999","debt":"17","history":[]}', 'Experimental data untouched');
+    casino.close();
+    other.close();
+  });
+
+  await page.goto(origin + '/royal-slots/index.html');
+  await page.waitForFunction(() => document.getElementById('account').textContent.includes('999'));
+  await page.reload();
+  await page.waitForFunction(() => document.getElementById('account').textContent.includes('999'));
+  const r03Account = await page.locator('#account').textContent();
+  const football = await context.newPage();
+  await football.goto(origin + '/index.html?view=football');
+  await football.waitForFunction(() => document.getElementById('wallet-debt').textContent.includes('999'));
+  await page.bringToFront();
+  await page.locator('#mode').selectOption('10');
+  await page.locator('#spin').click();
+  await page.waitForFunction(() => document.getElementById('result').textContent.includes('Проценты: $1'));
+  assert.notEqual(await page.locator('#account').textContent(), r03Account);
+  await football.bringToFront();
+  await football.waitForFunction(() => document.getElementById('wallet-debt').textContent.replace(/\D/g, '') === '999503');
+  await page.getByRole('link', { name: 'HopHopFootball' }).click();
+  await page.waitForFunction(() => document.getElementById('wallet-debt').textContent.replace(/\D/g, '') === '999503');
+});

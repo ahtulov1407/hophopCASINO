@@ -49,9 +49,6 @@ async function main() {
   let current;
   let royal;
   const cards = cardsView($('cards-content'), casino, { onWallet: wallet, storage });
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && current?.view === 'cards') void cards.refresh();
-  });
   let matchView;
   let generation = 0;
   let busy = false;
@@ -171,6 +168,21 @@ async function main() {
     if (busy) return;
     notice();
     void navigate(route(new URL(link.href).searchParams));
+  });
+  async function refreshFromBank() {
+    if (!current || document.hidden) return;
+    try {
+      await refresh();
+      if (current.view === 'family' && royal) await (await royal).refresh();
+      if (current.view === 'cards') await cards.refresh();
+    } catch (error) {
+      notice(`Кошелёк недоступен: ${error.message}`, true);
+    }
+  }
+  casino.bank.subscribe(() => void refreshFromBank());
+  document.addEventListener('visibilitychange', () => void refreshFromBank());
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) void refreshFromBank();
   });
   window.addEventListener('popstate', () => { notice(); void navigate(route()); });
   await navigate(route());

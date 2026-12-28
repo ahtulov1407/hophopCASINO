@@ -80,48 +80,94 @@ export async function createCasino(user, {
 } = {}) {
   if (typeof user !== 'string' || !/^(?:local|[1-9]\d*)$/.test(user)) throw new Error('Invalid local user ID');
   const db = await openDatabase(name);
-  const run = (action) => access(db, user, legacy, validateProfile, action);
+  let channel = typeof window !== 'undefined' && typeof BroadcastChannel === 'function'
+    ? new BroadcastChannel(JSON.stringify(['hophop-bank', db.name, user]))
+    : null;
+  const notify = () => channel?.postMessage(null);
+  const run = (action) => access(db, user, legacy, validateProfile, action, notify);
   const snapshot = () => run((profile, ledger, entries) =>
     read({ profile, journal: [...entries, ...ledger.appended] }));
+  const account = () => run((profile, ledger, entries) => read({
+    wallet: visibleWallet(profile, ledger.wallet),
+    archive: profile.archive,
+    history: royalHistory(profile, entries),
+  }));
+
+  function bankOperation(game, operation, type, amount, apply) {
+    if (typeof operation !== 'string' || !operation.trim()) throw new TypeError('Operation ID required');
+    return run((profile, ledger, entries) => {
+      const current = visibleWallet(profile, ledger.wallet);
+      const previous = entries.find((entry) => entry.game === game && entry.operation === operation);
+      if (previous) {
+        if (previous.type !== type || previous.delta.balance !== amount) {
+          throw new Error('Operation ID already in use');
+        }
+        return read({ wallet: current, duplicate: true });
+      }
+      const result = apply(ledger, current);
+      return write({ ...result, wallet: visibleWallet(profile, ledger.wallet), duplicate: false });
+    });
+  }
+
+  const bank = {
+    account,
+    subscribe(listener) {
+      channel?.addEventListener('message', listener);
+      return () => channel?.removeEventListener('message', listener);
+    },
+    loan(operation) {
+      return bankOperation(royal, operation, 'LOAN', million, (ledger, wallet) => {
+        if (wallet.balance > million) throw new Error('Loan unavailable');
+        journal(ledger, royal, operation, 'LOAN', million, million);
+      });
+    },
+    repay(operation, amount) {
+      whole(amount);
+      return bankOperation(royal, operation, 'REPAYMENT', -amount, (ledger, wallet) => {
+        if (amount > wallet.available || amount > wallet.debt) throw new Error('Repayment unavailable');
+        journal(ledger, royal, operation, 'REPAYMENT', -amount, -amount);
+      });
+    },
+    settleSpin(game, operation, cost, outcome, { interestPercent = 0n } = {}) {
+      whole(cost);
+      whole(interestPercent, 0n);
+      return bankOperation(game, operation, 'GAME_DEBIT', -cost, (ledger, wallet) => {
+        if (cost > wallet.available) {
+          if (cost <= wallet.balance) throw new RangeError('Invalid balance, debt or reserve');
+          throw new Error('Недостаточно доступных средств.');
+        }
+        const result = outcome();
+        whole(result.payout, 0n);
+        const interest = wallet.debt > 0n ? (cost * interestPercent + 99n) / 100n : 0n;
+        journal(ledger, game, operation, 'GAME_DEBIT', -cost);
+        if (result.payout) journal(ledger, game, operation, 'GAME_PAYOUT', result.payout);
+        // Keep the journal readable by already open casino tabs using the existing schema.
+        if (interest) journal(ledger, game, operation, 'CORRECTION', 0n, interest);
+        return { ...result, interest };
+      });
+    },
+  };
   return {
-    close() { db.close(); },
-    royalAccount() {
-      return run((profile, ledger, entries) => read({
-        wallet: visibleWallet(profile, ledger.wallet),
-        archive: profile.archive,
-        history: royalHistory(profile, entries),
-      }));
+    bank,
+    close() {
+      channel?.close();
+      channel = null;
+      db.close();
     },
-    royalSpin(count, stake) {
+    royalAccount: account,
+    async royalSpin(count, stake) {
       const cost = royalCost(count, stake);
-      return run((profile, ledger) => {
-        if (profile.pendingReveal && cost > visibleWallet(profile, ledger.wallet).available) {
-          throw new Error('Недостаточно доступных средств.');
-        }
-        const operation = crypto.randomUUID();
-        journal(ledger, royal, operation, 'GAME_DEBIT', -cost);
+      const { duplicate, ...result } = await bank.settleSpin(royal, crypto.randomUUID(), cost, () => {
         const board = royalDraw();
-        const { payout, legend } = royalPayout(board, count, stake);
-        if (payout) journal(ledger, royal, operation, 'GAME_PAYOUT', payout);
-        return write({ board, legend, payout, wallet: visibleWallet(profile, ledger.wallet) });
+        return { board, ...royalPayout(board, count, stake) };
       });
+      return result;
     },
-    royalLoan() {
-      return run((profile, ledger) => {
-        if (visibleWallet(profile, ledger.wallet).balance > million) throw new Error('Loan unavailable');
-        journal(ledger, royal, crypto.randomUUID(), 'LOAN', million, million);
-        return write(visibleWallet(profile, ledger.wallet));
-      });
+    async royalLoan() {
+      return (await bank.loan(crypto.randomUUID())).wallet;
     },
-    royalRepay(amount) {
-      return run((profile, ledger) => {
-        whole(amount);
-        if (profile.pendingReveal && amount > visibleWallet(profile, ledger.wallet).available) {
-          throw new Error('Недостаточно доступных средств.');
-        }
-        journal(ledger, royal, crypto.randomUUID(), 'REPAYMENT', -amount, -amount);
-        return write(visibleWallet(profile, ledger.wallet));
-      });
+    async royalRepay(amount) {
+      return (await bank.repay(crypto.randomUUID(), amount)).wallet;
     },
     snapshot,
     royalCards(request) {
@@ -295,6 +341,7 @@ export async function createCasino(user, {
         user, wallet: incoming.profile.wallet, entries: incoming.journal.length,
       }) !== true) return false;
       await replaceBackup(db, user, incoming, assertBackupAvailable);
+      notify();
       return true;
     },
   };
