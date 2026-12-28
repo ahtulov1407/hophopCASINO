@@ -42,13 +42,15 @@ function poisson(mean, rng) {
   return goals;
 }
 
-export function penalties(first, second, rng = random) {
+export function penalties(first, second, rng = random, sequence) {
   const chances = [first, second].map(({ STB }) => (60 + 0.2 * STB) / 100);
   const kicks = [0, 0];
   const goals = [0, 0];
   function kick(side) {
     kicks[side]++;
-    goals[side] += Number(rng() < chances[side]);
+    const scored = rng() < chances[side];
+    goals[side] += Number(scored);
+    sequence?.push({ side, scored });
   }
   for (let round = 0; round < 5; round++) {
     for (const side of [0, 1]) {
@@ -75,7 +77,8 @@ export function simulateMatch([first, second], knockout, rng = random) {
     result.extraTime = rates.map((rate) => poisson(rate / 3, rng));
     result.finalScore = regulation.map((goals, side) => goals + result.extraTime[side]);
     if (result.finalScore[0] === result.finalScore[1]) {
-      result.penalties = penalties(first, second, rng);
+      result.penaltyKicks = [];
+      result.penalties = penalties(first, second, rng, result.penaltyKicks);
     }
   }
   const decidedBy = result.penalties?.goals ?? result.finalScore;
