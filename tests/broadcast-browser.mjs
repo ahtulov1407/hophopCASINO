@@ -68,7 +68,7 @@ test('T13–T16, T19: real demo, mobile viewport, restore, five presets, optiona
   await page.waitForFunction(() => audioOpened === 1 && document.getElementById('status').textContent === 'В эфире');
   await page.waitForTimeout(210);
   await page.click('#pause');
-  const position = await page.evaluate(() => JSON.parse(localStorage.getItem('hophop:broadcast:v1:demo:regular')).playback.position);
+  const position = await page.evaluate(() => JSON.parse(localStorage.getItem('hophop:broadcast:v2:demo:regular')).playback.position);
   assert.ok(position > 0 && position < 10);
   await page.reload();
   await page.waitForFunction(() => document.getElementById('play').textContent === 'Продолжить');
@@ -77,7 +77,7 @@ test('T13–T16, T19: real demo, mobile viewport, restore, five presets, optiona
   await page.click('#play');
   await page.waitForTimeout(120);
   await page.click('#pause');
-  const later = await page.evaluate(() => JSON.parse(localStorage.getItem('hophop:broadcast:v1:demo:regular')).playback.position);
+  const later = await page.evaluate(() => JSON.parse(localStorage.getItem('hophop:broadcast:v2:demo:regular')).playback.position);
   assert.ok(later > position);
   for (const [scenario, score] of [['regular', '2 : 1'], ['draw', '0 : 0'], ['extra', '3 : 2'],
     ['penalties', '1 : 1'], ['large', '8 : 3']]) {

@@ -8,6 +8,7 @@ import { statisticsFor } from '../broadcast/statistics.mjs';
 import { sceneFor, formation } from '../broadcast/scene.mjs';
 import { contrast } from '../broadcast/teams.mjs';
 import { eventIndex, matchClock } from '../broadcast/timeline.mjs';
+import { attackDirection, chooseAction, progress } from '../broadcast/tactics.mjs';
 import { parseTeams } from '../football/index.mjs';
 import { penalties, simulateMatch } from '../football/match.mjs';
 
@@ -130,10 +131,10 @@ test('T10–T12: trajectories, goal-line crossing and shirt contrast for all 84 
     assert.ok(players.every(([x, y]) => x >= 0 && x <= 105 && y >= 0 && y <= 68));
     assert.ok(ball[0] >= -2 && ball[0] <= 107 && ball[1] >= 0 && ball[1] <= 68);
   }
-  for (const { at: time, side } of events.filter(({ type }) => type === 'GOAL')) {
+  for (const { at: time, side, phase } of events.filter(({ type }) => type === 'GOAL')) {
     const before = at(time - 0.00001).ball[0];
     assert.ok(before >= 0 && before <= 105);
-    assert.ok(side === 0 ? at(time).ball[0] > 105 : at(time).ball[0] < 0);
+    assert.ok(attackDirection(side, phase) > 0 ? at(time).ball[0] > 105 : at(time).ball[0] < 0);
   }
   assert.equal(new Set(roster.map(({ name }) => name)).size, 84);
   for (const first of roster) for (const second of roster) {
@@ -257,6 +258,139 @@ test('R01: generated matches maintain possession bounds through shots, corners a
   }
 });
 
+test('D05: after reception the lines keep moving on individual continuous tracks', () => {
+  const at = sceneAt([kickoff,
+    { at: 4, type: 'PASS', side: 0, owner: 0, ball: [67, 25], motion: 'short' },
+    { at: 9, type: 'ATTACK', side: 0, owner: 0, ball: [72, 29], motion: 'carry' },
+  ]);
+  const received = at(4);
+  const moving = at(5);
+  assert.equal(received.owner, moving.owner);
+  assert.deepEqual(received.ball, moving.ball);
+  assert.deepEqual(received.players[received.owner], moving.players[moving.owner]);
+  const distances = moving.players.map((point, i) => separation(point, received.players[i]));
+  assert.ok(distances.filter((meters) => meters > 0.02).length >= 18);
+  assert.ok(new Set(distances.map((meters) => meters.toFixed(2))).size >= 10);
+  for (const [i, point] of at(4.001).players.entries()) {
+    assert.ok(separation(point, at(3.999).players[i]) < 0.03);
+  }
+});
+
+test('D06: pressure covers the lane, an unsuccessful tackle retains and a successful tackle transfers', () => {
+  const pressure = { at: 4, type: 'PRESS', side: 1, owner: 0, ball: [52.5, 34], lane: [64, 28] };
+  for (const won of [false, true]) {
+    const type = won ? 'TACKLE_WON' : 'TACKLE_MISSED';
+    const at = sceneAt([kickoff, pressure, { ...pressure, at: 5, type, owner: Number(won) }]);
+    const press = at(4);
+    assert.equal(press.owner, at(0).owner);
+    const { presser, screen, cover, lane } = press.press;
+    assert.equal(new Set([presser, screen, cover]).size, 3);
+    assert.ok([presser, screen, cover].every((i) => i > 11 && i < 22));
+    assert.ok(separation(press.players[presser], press.ball) <= 1.3);
+    assert.ok(separation(press.players[screen], [(press.ball[0] + lane[0]) / 2, (press.ball[1] + lane[1]) / 2]) < 1);
+    assert.ok(press.players[cover][0] > press.players[presser][0]);
+    assert.equal(at(5).owner, won ? presser : press.owner);
+    assert.ok(separation(at(5).players[at(5).owner], at(5).ball) <= 1.66);
+  }
+  const timeline = createTimeline(fixture([2, 1]));
+  const at = sceneAt(timeline.events);
+  const attempts = timeline.events.filter(({ type }) => type.startsWith('TACKLE_'));
+  assert.deepEqual(new Set(attempts.map(({ type }) => type)), new Set(['TACKLE_WON', 'TACKLE_MISSED']));
+  for (const event of attempts) {
+    const before = at(event.at - 0.001);
+    const after = at(event.at);
+    assert.ok(before.press?.active);
+    assert.equal(after.owner, event.type === 'TACKLE_WON' ? before.press.presser : before.owner);
+  }
+});
+
+test('D07: every opening, half and goal restart has both teams in their half and opponents outside the circle', () => {
+  const inputs = [fixture([8, 3]), fixture([2, 2], [1, 0]), fixture([0, 0], [75, 43])];
+  for (const input of inputs) {
+    const { events } = createTimeline(input);
+    const at = sceneAt(events);
+    for (const [index, event] of events.entries()) {
+      if (event.type === 'GOAL') {
+        assert.equal(events[index + 1].type, 'KICK_OFF');
+        assert.equal(events[index + 1].side, 1 - event.side);
+      }
+      if (event.type !== 'KICK_OFF') continue;
+      const state = at(event.at);
+      assert.deepEqual(state.ball, [52.5, 34]);
+      assert.equal(Math.floor(state.owner / 11), event.side);
+      for (let i = 0; i < 22; i++) {
+        const side = Math.floor(i / 11);
+        assert.ok(progress(attackDirection(side, event.phase), state.players[i]) <= 52.5);
+        if (side !== event.side) assert.ok(separation(state.players[i], state.ball) >= 9.15 + 1.29);
+      }
+    }
+  }
+});
+
+test('D08: action speeds differ, arcs bend both ways and still reach at the event time', () => {
+  const start = [52.5, 34];
+  const target = [61.5, 34];
+  for (const [motion, speed] of [['carry', 7], ['short', 18], ['long', 24], ['cross', 15], ['shot', 30]]) {
+    const at = sceneAt([kickoff,
+      { at: 4, type: motion === 'carry' ? 'ATTACK' : 'PASS', side: 0, owner: 0, ball: target, motion },
+    ]);
+    const launch = 4 - 9 / speed;
+    assert.deepEqual(at(launch - 0.01).ball, start, motion);
+    assert.ok(at(launch + 0.05).ball[0] > start[0], motion);
+    assert.deepEqual(at(4).ball, target, motion);
+  }
+  const curve = (bend) => sceneAt([kickoff,
+    { at: 4, type: 'PASS', side: 0, owner: 0, ball: [76, 34], motion: 'cross', curve: bend },
+  ]);
+  assert.ok(curve(0.7)(3.3).ball[1] > 34);
+  assert.ok(curve(-0.7)(3.3).ball[1] < 34);
+  assert.equal(curve(0)(3.3).ball[1], 34);
+  for (const bend of [-0.7, 0, 0.7]) {
+    const at = curve(bend);
+    assert.ok(separation(at(3.999).ball, at(4).ball) < 0.001);
+    assert.equal(at(3.9).receiver, at(4).owner);
+  }
+});
+
+test('D09: shooting lane, forward support and relief passes are chosen in context', () => {
+  const rng = () => 0.5;
+  const shooting = { ball: [84, 34], direction: 1, pressure: 0.35, markers: [[91, 51]] };
+  assert.equal(chooseAction(shooting, rng).type, 'SHOT');
+  assert.equal(chooseAction({ ...shooting, ball: [21, 34], direction: -1 }, rng).type, 'SHOT');
+  const blocked = chooseAction({ ...shooting, markers: [[91, 34]], teammates: [{ ball: [94, 48] }] }, rng);
+  assert.equal(blocked.type, 'PASS');
+  assert.deepEqual(blocked.ball, [94, 48]);
+  const trapped = { ball: [70, 34], direction: 1, pressure: 0.9, markers: [[76, 34]],
+    teammates: [{ ball: [83, 34] }, { ball: [56, 49] }] };
+  assert.equal(chooseAction(trapped, rng).reason, 'escape-pressure');
+  assert.notEqual(chooseAction({ ...trapped, pressure: 0.20 }, rng).reason, 'escape-pressure');
+  const generated = createTimeline(fixture([8, 3])).events.filter(({ type }) => type === 'PASS');
+  for (const event of generated) assert.ok(['open-partner', 'escape-pressure', 'corner-delivery'].includes(event.reason));
+});
+
+test('D10: directions and keepers swap after the halves; both sides take penalties at one goal', () => {
+  const { events, duration } = createTimeline(fixture([1, 1], [1, 1], { goals: [5, 4], kicks: [5, 5] }, caseKicks));
+  const at = sceneAt(events);
+  assert.deepEqual([0, 130, 250, 295].map((time) => at(time).players[0][0]), [5, 100, 100, 5]);
+  assert.deepEqual([0, 130, 250, 295].map((time) => at(time).players[11][0]), [100, 5, 5, 100]);
+  for (const { type, at: time, side, phase, scored } of events) {
+    if (type === 'SAVE') {
+      assert.equal(at(time).owner, side * 11);
+      assert.ok(progress(attackDirection(side, phase), at(time).ball) < 16.5);
+    }
+    if (type === 'GOAL') assert.ok(progress(attackDirection(side, phase), at(time).ball) > 105);
+    if (type === 'PENALTY_KICK') {
+      assert.ok(at(time).ball[0] >= 104.7);
+      assert.ok(at(time).players[(1 - side) * 11][0] > 100);
+      assert.equal(at(time).ball[0] > 105, scored);
+    }
+  }
+  const stats = statisticsFor(events)(duration);
+  assert.deepEqual(stats.score, [2, 2]);
+  assert.deepEqual(stats.penalties, [5, 4]);
+  assert.equal(duration, 365);
+});
+
 function clock() {
   let tick;
   let time = 0;
@@ -274,6 +408,15 @@ test('T13–T15: controls, pause on hide, scoped checkpoints and restored outcom
   const stored = new Map();
   const storage = { getItem: (key) => stored.get(key), setItem: (key, value) => stored.set(key, value) };
   const data = fixture([2, 1]);
+  const oldData = { ...data, matchId: 'legacy-checkpoint' };
+  stored.set('hophop:broadcast:v1:legacy-checkpoint', JSON.stringify({
+    signature: JSON.stringify([oldData.seed, oldData.teams, oldData.result]),
+    playback: { position: 87, status: 'playing' },
+  }));
+  const legacy = createBroadcast(oldData, { ...fake, visibility, storage }).playback;
+  assert.equal(legacy.view().position, 87);
+  assert.equal(legacy.view().status, 'paused');
+  legacy.destroy();
   const observed = [];
   const { playback } = createBroadcast(data, { ...fake, visibility, storage, onEvent: (e) => observed.push(e.type) });
   playback.start();

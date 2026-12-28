@@ -1,4 +1,4 @@
-export const generatorVersion = 1;
+export const generatorVersion = 2;
 
 export function broadcastRandom(matchId, seed) {
   let state = 2166136261;

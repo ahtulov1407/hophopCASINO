@@ -1,4 +1,5 @@
 import { broadcastRandom, generatorVersion, periods } from './timeline.mjs';
+import { attackDirection, center, chooseAction, clamp, defensiveRead, pitchPoint, progress } from './tactics.mjs';
 
 const isScore = (pair) => Array.isArray(pair) && pair.length === 2 &&
   pair.every((value) => Number.isSafeInteger(value) && value >= 0);
@@ -71,7 +72,6 @@ function shootoutSequence(result) {
 }
 
 const picked = (rng, probability) => Number(rng() >= probability);
-const target = (side, progress, y) => [side === 0 ? progress : 105 - progress, y];
 const intensity = ({ ATK, DEF, STB, FRM, UNP }) =>
   (ATK + DEF + STB + FRM + (Array.isArray(UNP) ? (UNP[0] + UNP[1]) / 2 : UNP)) / 500;
 
@@ -104,62 +104,107 @@ export function createTimeline({ matchId, seed, teams, result }) {
     score.forEach((goals, side) => {
       for (let i = 0; i < goals; i++) {
         const index = phase * 2 + picked(rng, 0.5);
-        const period = windows[index];
-        goalTimes[index].push({ side, at: period.start + 3 + rng() * (period.end - period.start - 6) });
+        goalTimes[index].push({ side, draw: rng() });
       }
     });
   }
   const activity = teams.map(intensity);
-  const edge = (self, other) => self.ATK + self.FRM * 0.35 + self.STB * 0.2 - other.DEF * 0.28;
-  const advantages = [edge(teams[0], teams[1]), edge(teams[1], teams[0])];
-  const homeShare = Math.max(0.25, Math.min(0.75, 0.5 + (advantages[0] - advantages[1]) / 260));
+  const curl = () => (rng() < 0.5 ? -1 : 1) * (0.18 + rng() * 0.55);
   for (const [index, period] of windows.entries()) {
-    const goals = goalTimes[index].sort((a, b) => a.at - b.at);
+    const draws = goalTimes[index].sort((a, b) => a.draw - b.draw);
+    const spacing = (period.end - period.start - 5) / Math.max(1, draws.length);
+    const goals = draws.map(({ side, draw }, i) => ({
+      side, at: period.start + 2.5 + (draws.length === 1 ? draw : i + 0.22 + draw * 0.56) * spacing,
+    }));
     const pace = 1.65 + activity.reduce((a, b) => a + b, 0);
     let side = index % 2;
-    add(period.start, 'KICK_OFF', period, { side, ball: [52.5, 34], owner: side });
-    for (let at = period.start + 2; at < period.end - 1; at += pace * (0.55 + rng())) {
-      if (goals.some((goal) => Math.abs(at - goal.at) < 2.8)) continue;
-      if (rng() < 0.27) {
-        side = 1 - side;
-        add(at, 'INTERCEPTION', period, { side, owner: side, ball: target(side, 27 + rng() * 43, 13 + rng() * 42) });
-        continue;
-      }
-      if (rng() < 0.12) side = picked(rng, homeShare);
-      const roll = rng();
-      const y = 9 + rng() * 50;
-      const actions = [
-        [0.44, 'PASS', 23 + rng() * 58], [0.63, 'ATTACK', 76 + rng() * 10],
-        [0.73, 'FOUL', 50], [0.79, 'OFFSIDE', 87], [0.86, 'CORNER', 104.7],
-        [0.93, 'SHOT_WIDE', 104.5], [1, 'SHOT', 91],
-      ];
-      const [, type, x] = actions.find(([limit]) => roll < limit);
-      const point = type === 'CORNER' ? target(side, x, y < 34 ? 0.7 : 67.3) :
-        type === 'SHOT_WIDE' ? target(side, x, y < 34 ? 25 : 43) : target(side, x, y);
-      add(at, type, period, { side, owner: side, ball: point });
-      if (type === 'SHOT') {
-        add(at + 0.55, 'SAVE', period, { side: 1 - side, owner: 1 - side, ball: target(side, 102, 34) });
-        side = 1 - side;
-      } else if (type === 'FOUL') {
-        side = 1 - side;
-        add(at + 0.55, 'FREE_KICK', period, { side, owner: side, ball: point });
-      } else if (type === 'OFFSIDE' || type === 'SHOT_WIDE') {
-        side = 1 - side;
-        add(at + 0.55, type === 'OFFSIDE' ? 'FREE_KICK' : 'PASS', period,
-          { side, owner: side, ball: type === 'OFFSIDE' ? point : target(side, 11, 34) });
+    let ball = center;
+    let last = period.start;
+    let lastType;
+    function play(at, type, point, properties = {}) {
+      add(at, type, period, { side, owner: side, ball: point, ...properties });
+      ball = point;
+      last = at;
+      lastType = type;
+    }
+    play(period.start, 'KICK_OFF', center, { motion: 'reset' });
+    function fill(until) {
+      for (let at = last + 1.25; at + 0.95 < until; at += pace * (0.62 + rng() * 0.8)) {
+        const direction = attackDirection(side, period.name);
+        const x = progress(direction, ball);
+        if (lastType === 'CORNER') {
+          play(at, 'PASS', pitchPoint(direction, 92, 29 + rng() * 10),
+            { motion: 'cross', curve: curl(), reason: 'corner-delivery' });
+          continue;
+        }
+        const defense = teams[1 - side];
+        const { pressure, lane, markers } = defensiveRead(ball, direction, defense, rng);
+        const roll = rng();
+        if (pressure > 0.49 && roll < 0.29) {
+          const presser = 1 - side;
+          play(at, 'PRESS', ball, { side: presser, lane });
+          const won = rng() < clamp(0.28 + (defense.DEF - teams[side].STB) / 210 + pressure * 0.26, 0.15, 0.75);
+          if (won) side = presser;
+          play(at + 0.52, won ? 'TACKLE_WON' : 'TACKLE_MISSED', ball, { side: presser, lane });
+          continue;
+        }
+        const action = chooseAction({ ball, direction, pressure, markers }, rng);
+        if (roll > 0.96 && pressure > 0.47) {
+          play(at, 'FOUL', ball, { side: 1 - side });
+          play(at + 0.58, 'FREE_KICK', ball);
+        } else if (roll > 0.82 && x > 60 && action.type === 'PASS' &&
+                   progress(direction, action.ball) - x > 9) {
+          play(at, 'OFFSIDE', action.ball, { motion: action.motion });
+          side = 1 - side;
+          play(at + 0.55, 'FREE_KICK', ball);
+        } else if (action.type === 'SHOT') {
+          const outcome = rng();
+          if (outcome < 0.58) {
+            play(at, 'SHOT', ball, { reason: action.reason });
+            side = 1 - side;
+            play(at + 0.72, 'SAVE', pitchPoint(direction, 101.5, 32 + rng() * 4),
+              { motion: 'shot', curve: rng() < 0.4 ? curl() : 0 });
+          } else {
+            play(at, 'ATTACK', ball, { reason: action.reason });
+            play(at + 0.62, 'SHOT_WIDE', pitchPoint(direction, 105, rng() < 0.5 ? 26 : 42),
+              { owner: null, motion: 'shot', curve: curl() });
+            if (outcome > 0.81) {
+              play(at + 0.90, 'CORNER', pitchPoint(direction, 104.7, ball[1] < 34 ? 0.7 : 67.3),
+                { motion: 'reset' });
+            } else {
+              side = 1 - side;
+              play(at + 0.90, 'FREE_KICK', pitchPoint(direction, 99.5, 34), { motion: 'reset' });
+            }
+          }
+        } else if (action.type === 'PASS' && pressure > 0.60 && roll < 0.42) {
+          side = 1 - side;
+          play(at, 'INTERCEPTION', [ball[0] + (action.ball[0] - ball[0]) * 0.64,
+            ball[1] + (action.ball[1] - ball[1]) * 0.64],
+          { motion: action.motion, reason: 'cut-lane', lane: action.ball });
+        } else {
+          const motion = action.motion ?? 'carry';
+          play(at, action.type, action.ball, {
+            motion, reason: action.reason, ...(motion === 'cross' || (motion === 'long' && rng() < 0.45) ? { curve: curl() } : {}),
+          });
+        }
       }
     }
     for (const [i, { at, side }] of goals.entries()) {
-      const space = at - (goals[i - 1]?.at ?? period.start);
-      const lead = Math.min(1.05, space * 0.45);
-      add(at - lead, 'SHOT', period, { side, owner: side, ball: target(side, 89, 28 + rng() * 12) });
-      add(at, 'GOAL', period, { side, owner: side, ball: target(side, 105.15, 31.7 + rng() * 4.6) });
+      const lead = Math.min(0.91, (at - last) * 0.33);
+      fill(at - lead - 0.15);
+      const direction = attackDirection(side, period.name);
+      add(at - lead, 'SHOT', period, { side, owner: side, ball: pitchPoint(direction, 88, 27 + rng() * 14),
+        motion: 'long', reason: 'committed-chance' });
+      add(at, 'GOAL', period, { side, owner: null, ball: pitchPoint(direction, 105.15, 31.7 + rng() * 4.6),
+        motion: 'shot', curve: rng() < 0.55 ? curl() : 0 });
       const next = goals[i + 1]?.at ?? period.end;
-      if (next - at > 0.8) {
-        add(at + Math.min(0.9, (next - at) * 0.3), 'KICK_OFF', period,
-          { side: 1 - side, owner: 1 - side, ball: [52.5, 34] });
-      }
+      restartAfterGoal(at + Math.min(2.2, (next - at) * 0.38), 1 - side);
     }
+    function restartAfterGoal(at, team) {
+      side = team;
+      play(at, 'KICK_OFF', center, { motion: 'reset' });
+    }
+    fill(period.end);
     if (index === 0 || index === 2) {
       add(period.end, 'HALF_TIME', period, { owner: null, ball: [52.5, 34] });
     } else if (index === 1) {
@@ -169,11 +214,13 @@ export function createTimeline({ matchId, seed, teams, result }) {
   }
   const playEnd = windows.at(-1).end;
   if (kicks.length) {
-    add(playEnd, 'PENALTY_SHOOTOUT', null, { reconstructed, owner: null, ball: [94, 34] });
+    add(playEnd, 'PENALTY_SHOOTOUT', null,
+      { side: kicks[0].side, reconstructed, owner: null, ball: [94, 34], motion: 'reset' });
     for (const [index, kick] of kicks.entries()) {
-      add(playEnd + index * 3, 'PENALTY_READY', null, { side: kick.side, ball: [94, 34] });
+      add(playEnd + index * 3 + (index ? 0.38 : 0), 'PENALTY_READY', null,
+        { side: kick.side, ball: [94, 34], motion: 'reset' });
       add(playEnd + (index + 1) * 3, 'PENALTY_KICK', null,
-        { ...kick, ball: kick.scored ? [105.15, 34] : [104.7, 40] });
+        { ...kick, ball: kick.scored ? [105.15, 34] : [104.7, 40], motion: 'shot' });
     }
   }
   const duration = playEnd + kicks.length * 3;

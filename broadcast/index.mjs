@@ -25,7 +25,8 @@ export function createBroadcast(input, { storage, onCheckpoint, ...options } = {
   const signature = JSON.stringify([timeline.seed, input.teams, input.result]);
   let restored;
   try {
-    const saved = JSON.parse(storage?.getItem(key) ?? 'null');
+    const legacy = `hophop:broadcast:v1:${timeline.matchId}`;
+    const saved = JSON.parse(storage?.getItem(key) ?? storage?.getItem(legacy) ?? 'null');
     if (saved?.signature === signature) restored = saved.playback;
   } catch { /* Position storage is optional and nonfinancial. */ }
   const playback = createPlayback(timeline, {
