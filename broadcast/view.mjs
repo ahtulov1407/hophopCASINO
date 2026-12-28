@@ -127,7 +127,7 @@ export function mountBroadcastView(root, storage) {
   window.addEventListener('pagehide', hide);
   document.addEventListener('visibilitychange', visibility);
   return {
-    select(input, autoplay = false) {
+    select(input, autoplay = false, onComplete) {
       playback?.destroy();
       audio.pause();
       const kits = matchIdentity(input.teams);
@@ -148,11 +148,14 @@ export function mountBroadcastView(root, storage) {
           if (status === 'finished') audio.end();
           else if (status !== 'playing') audio.pause();
           drawUi();
+          if (status === 'finished' || status === 'skipped') onComplete?.();
         },
       }));
       playback.draw();
       drawUi();
-      if (autoplay && playback.view().status === 'idle') play();
+      const { status } = playback.view();
+      if (status === 'finished' || status === 'skipped') onComplete?.();
+      else if (autoplay && status === 'idle') play();
     },
     destroy() {
       playback?.destroy();

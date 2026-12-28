@@ -110,8 +110,9 @@ export async function access(db, user, legacy, validate, action) {
   });
 }
 
-export async function replaceBackup(db, user, snapshot) {
-  return transaction(db, (profiles, history) => {
+export async function replaceBackup(db, user, snapshot, beforeReplace) {
+  return transaction(db, async (profiles, history) => {
+    if (beforeReplace) beforeReplace(await request(profiles.get(user)));
     history.delete(journalRange(user));
     for (const entry of snapshot.journal) history.add(entry);
     profiles.put(snapshot.profile);

@@ -4,12 +4,46 @@ import { exportSnapshot, readBackup } from '../storage/backup.mjs';
 import { access, openDatabase, replaceBackup } from '../storage/indexed.mjs';
 import { quoteBet, winningMarkets } from './bets.mjs';
 import { validateProfile } from './profile.mjs';
+import { walletView } from './wallet.mjs';
 
 const royal = 'royal-family';
 const football = 'football';
 const million = 1_000_000n;
 const read = (value) => ({ value, changed: false });
 const write = (value) => ({ value, changed: true });
+const watchRequired = 'Завершите или пропустите текущую трансляцию.';
+
+function assertRevealed(profile) {
+  if (profile?.pendingReveal) throw new Error(watchRequired);
+}
+
+function maskedBets(profile) {
+  const pending = profile.pendingReveal;
+  if (!pending) return [];
+  return profile.tournaments[pending.tournament].bets.filter((bet) => bet.stage === pending.stage && bet.state === 'WON');
+}
+
+function visibleWallet(profile, wallet) {
+  const pending = profile.pendingReveal;
+  if (!pending) return wallet;
+  const held = profile.tournaments[pending.tournament].checkpoints[pending.stage].totalPayout;
+  return walletView({ ...wallet, balance: wallet.balance - held });
+}
+
+function royalHistory(profile, entries) {
+  const hidden = new Set(maskedBets(profile).map(({ id }) => id));
+  let deducted = 0n;
+  const history = [];
+  for (const entry of entries) {
+    if (entry.game === football && entry.type === 'PAYOUT' && hidden.has(entry.operation)) deducted += entry.delta.balance;
+    if (entry.game === royal) history.push(deducted
+      ? { ...entry, totals: { ...entry.totals, balance: entry.totals.balance - deducted } } : entry);
+  }
+  return history;
+}
+
+const sameWatch = (pending, tournament, stage, match) =>
+  pending.tournament === tournament && pending.stage === stage && pending.match === match;
 
 function whole(value, minimum = 1n) {
   if (typeof value !== 'bigint' || value < minimum) throw new RangeError('Expected whole virtual dollars');
@@ -28,6 +62,7 @@ function getTournament(profile, id) {
 }
 
 function current(profile, id, index) {
+  assertRevealed(profile);
   const tournament = getTournament(profile, id);
   if (profile.active !== id || !Number.isInteger(index) || index !== tournament.sport.cursor ||
       !tournament.sport.stages[index]) throw new Error('Stage is no longer current');
@@ -46,40 +81,52 @@ export async function createCasino(user, {
     close() { db.close(); },
     royalAccount() {
       return run((profile, ledger, entries) => read({
-        wallet: ledger.wallet,
+        wallet: visibleWallet(profile, ledger.wallet),
         archive: profile.archive,
-        history: entries.filter(({ game }) => game === royal),
+        history: royalHistory(profile, entries),
       }));
     },
     royalSpin(count, stake) {
       const cost = royalCost(count, stake);
-      return run((_, ledger) => {
+      return run((profile, ledger) => {
+        if (profile.pendingReveal && cost > visibleWallet(profile, ledger.wallet).available) {
+          throw new Error('Недостаточно доступных средств.');
+        }
         const operation = crypto.randomUUID();
         journal(ledger, royal, operation, 'GAME_DEBIT', -cost);
         const board = royalDraw();
         const { payout, legend } = royalPayout(board, count, stake);
         if (payout) journal(ledger, royal, operation, 'GAME_PAYOUT', payout);
-        return write({ board, legend, payout, wallet: ledger.wallet });
+        return write({ board, legend, payout, wallet: visibleWallet(profile, ledger.wallet) });
       });
     },
     royalLoan() {
-      return run((_, ledger) => {
-        if (ledger.wallet.balance > million) throw new Error('Loan unavailable');
+      return run((profile, ledger) => {
+        if (visibleWallet(profile, ledger.wallet).balance > million) throw new Error('Loan unavailable');
         journal(ledger, royal, crypto.randomUUID(), 'LOAN', million, million);
-        return write(ledger.wallet);
+        return write(visibleWallet(profile, ledger.wallet));
       });
     },
     royalRepay(amount) {
-      return run((_, ledger) => {
+      return run((profile, ledger) => {
         whole(amount);
+        if (profile.pendingReveal && amount > visibleWallet(profile, ledger.wallet).available) {
+          throw new Error('Недостаточно доступных средств.');
+        }
         journal(ledger, royal, crypto.randomUUID(), 'REPAYMENT', -amount, -amount);
-        return write(ledger.wallet);
+        return write(visibleWallet(profile, ledger.wallet));
       });
     },
     snapshot,
+    presentation() {
+      return run((profile, ledger, entries) => read(profile.pendingReveal
+        ? { profile: { wallet: visibleWallet(profile, ledger.wallet), pendingReveal: profile.pendingReveal } }
+        : { profile, journal: [...entries, ...ledger.appended] }));
+    },
     createChampionship(format, roster, baseStake = 1n) {
       whole(baseStake);
       return run((profile, ledger) => {
+        assertRevealed(profile);
         const active = profile.tournaments[profile.active];
         if (active && !active.sport.champion) throw new Error('Finish the active championship first');
         if (ledger.wallet.reserved) throw new Error('Cancel reserved bets first');
@@ -136,12 +183,20 @@ export async function createCasino(user, {
         return write(bet);
       });
     },
-    start(id, index, { skip = false } = {}) {
-      if (typeof skip !== 'boolean') throw new TypeError('Invalid skip option');
+    start(id, index, { skip = false, watchMatch } = {}) {
+      if (typeof skip !== 'boolean' || (skip && watchMatch !== undefined)) throw new TypeError('Invalid stage options');
       return run((profile, ledger) => {
         const saved = getTournament(profile, id).checkpoints[index];
-        if (Number.isInteger(index) && saved) return read(saved);
+        if (Number.isInteger(index) && saved) {
+          if (profile.pendingReveal) {
+            if (!sameWatch(profile.pendingReveal, id, index, watchMatch)) throw new Error(watchRequired);
+            return read(profile.pendingReveal);
+          }
+          return read(saved);
+        }
         const tournament = current(profile, id, index);
+        if (watchMatch !== undefined && (!Number.isInteger(watchMatch) ||
+            !tournament.sport.stages[index].fixtures[watchMatch])) throw new Error('Unknown broadcast match');
         const bets = tournament.bets.filter((bet) => bet.stage === index && bet.state === 'RESERVED');
         if (skip && ledger.wallet.reserved) throw new Error('Cancel reserved bets before skipping');
         const balanceBefore = ledger.wallet.balance;
@@ -175,11 +230,36 @@ export async function createCasino(user, {
           totalBet, totalPayout, netResult: totalPayout - totalBet, won, lost,
         };
         tournament.checkpoints[index] = checkpoint;
+        if (watchMatch !== undefined) {
+          profile.pendingReveal = { tournament: id, stage: index, match: watchMatch };
+          return write(profile.pendingReveal);
+        }
         return write(checkpoint);
+      });
+    },
+    broadcastMatch(id, index, match) {
+      return run((profile) => {
+        if (profile.pendingReveal && !sameWatch(profile.pendingReveal, id, index, match)) {
+          throw new Error(watchRequired);
+        }
+        const tournament = getTournament(profile, id);
+        const stage = tournament.sport.stages[index];
+        const record = stage?.results?.[match];
+        if (!Number.isInteger(index) || !Number.isInteger(match) || !record) throw new Error('Показ доступен после завершения этапа.');
+        return read({ tournament: id, stage: index, at: tournament.checkpoints[index].at, stageId: stage.id,
+          matches: { [match]: { result: record.result, locked: record.locked } } });
+      });
+    },
+    revealStage(id, index, match) {
+      return run((profile) => {
+        if (!profile.pendingReveal || !sameWatch(profile.pendingReveal, id, index, match)) return read(false);
+        delete profile.pendingReveal;
+        return write(true);
       });
     },
     stageSummary(id, index) {
       return run((profile) => {
+        assertRevealed(profile);
         const tournament = getTournament(profile, id);
         const checkpoint = tournament.checkpoints[index];
         if (!Number.isInteger(index) || !checkpoint) throw new Error('Stage is not complete');
@@ -193,13 +273,19 @@ export async function createCasino(user, {
         });
       });
     },
-    async exportBackup() { return exportSnapshot(await snapshot()); },
+    async exportBackup() {
+      const state = await snapshot();
+      assertRevealed(state.profile);
+      return exportSnapshot(state);
+    },
     async importBackup(text, confirm) {
-      const snapshot = await readBackup(text, user);
+      await run((profile) => { assertRevealed(profile); return read(null); });
+      const incoming = await readBackup(text, user);
+      assertRevealed(incoming.profile);
       if (typeof confirm !== 'function' || await confirm({
-        user, wallet: snapshot.profile.wallet, entries: snapshot.journal.length,
+        user, wallet: incoming.profile.wallet, entries: incoming.journal.length,
       }) !== true) return false;
-      await replaceBackup(db, user, snapshot);
+      await replaceBackup(db, user, incoming, assertRevealed);
       return true;
     },
   };

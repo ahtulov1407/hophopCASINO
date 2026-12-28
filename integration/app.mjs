@@ -49,11 +49,18 @@ async function main() {
   let matchView;
   let generation = 0;
   let busy = false;
+  function watchLink() {
+    if (current?.view !== 'watch') return;
+    const label = $('watch-summary');
+    const stage = state.profile.tournaments?.[current.t]?.sport.stages[current.stage];
+    label.textContent = stage ? `К итогам · ${stageName(stage.id)}` : 'К чемпионату';
+  }
   async function refresh() {
-    const latest = await casino.snapshot();
+    const latest = await casino.presentation();
     state = latest;
     wallet(state.profile.wallet);
     if (current?.view === 'football') football.render(state);
+    watchLink();
   }
   async function show(destination) {
     const ticket = ++generation;
@@ -76,15 +83,21 @@ async function main() {
       await royal;
     } else if (destination.view === 'watch') {
       const { t, stage, match, autoplay } = destination;
-      const round = state.profile.tournaments[t]?.sport.stages[stage];
-      if (!round?.results?.[match]) throw new Error('Показ доступен после завершения этапа.');
       const summaryLink = $('watch-summary');
       summaryLink.href = path({ view: 'football', t, stage });
-      summaryLink.textContent = `К итогам · ${stageName(round.id)}`;
-      const summary = await casino.stageSummary(t, stage);
+      const summary = await casino.broadcastMatch(t, stage, match);
       if (ticket !== generation) return;
       matchView = mountBroadcastView($('watch-content'), storage);
-      matchView.select(fromCommittedMatch(summary, match, 'royal-football'), autoplay);
+      matchView.select(fromCommittedMatch(summary, match, 'royal-football'), autoplay, async () => {
+        try {
+          if (await casino.revealStage(t, stage, match)) {
+            await refresh();
+            if (current?.view === 'family' && royal) await (await royal).refresh();
+          }
+        } catch (error) {
+          notice(`Не удалось открыть итоги: ${error.message}`, true);
+        }
+      });
     }
   }
   async function navigate(destination) {

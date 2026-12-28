@@ -107,7 +107,7 @@ export function footballView(root, casino, { run, navigate, backup }) {
       : button('Подготовить коэффициенты', () => run(() => casino.prepare(tournament.id, index)), { id: 'prepare-stage' });
     const runStage = (skip) => run(async () => {
       if (!skip && !stage.fixtures[match]) throw new Error('Выберите матч.');
-      await casino.start(tournament.id, index, { skip });
+      await casino.start(tournament.id, index, skip ? { skip } : { watchMatch: match });
       selectedStage = index;
       return skip ? { view: 'football', t: tournament.id, stage: index }
         : { view: 'watch', t: tournament.id, stage: index, match, autoplay: true };
@@ -216,6 +216,14 @@ export function footballView(root, casino, { run, navigate, backup }) {
   function render(next) {
     snapshot = next;
     const { profile } = snapshot;
+    if (profile.pendingReveal) {
+      const { tournament, stage, match } = profile.pendingReveal;
+      root.replaceChildren(panel('Этап на трансляции',
+        el('p', { class: 'muted' }, 'Итоги и выплаты откроются после завершения или пропуска показа.'),
+        button('Вернуться к трансляции', () => navigate({ view: 'watch', t: tournament, stage, match }),
+          { id: 'resume-stage-broadcast', class: 'primary' })));
+      return;
+    }
     const active = profile.tournaments[profile.active];
     const tournament = profile.tournaments[championship] ?? active;
     if (selectedStage !== undefined && !tournament?.sport.stages[selectedStage]) selectedStage = undefined;
@@ -235,9 +243,8 @@ export function footballView(root, casino, { run, navigate, backup }) {
     else if (view === 'tables') content = [resultsTables(sport)];
     else if (view === 'bracket') content = [bracket(sport)];
     else if (view === 'teams') content = [panel('Состояние команд', table('Форма и характеристики',
-      ['Команда', 'ATK', 'DEF', 'STB', 'FRM', 'UNP'],
-      Object.values(sport.teams).map((team) => [team.name, team.ATK, team.DEF, team.STB, team.FRM,
-        Array.isArray(team.UNP) ? team.UNP.join('–') : team.UNP])))];
+      ['Команда', 'ATK', 'DEF', 'STB', 'FRM'],
+      Object.values(sport.teams).map((team) => [team.name, team.ATK, team.DEF, team.STB, team.FRM])))];
     else content = [
       sport.champion ? finished(tournament) : null,
       sport.champion && tournament.id === profile.active ? formatChooser() : null,

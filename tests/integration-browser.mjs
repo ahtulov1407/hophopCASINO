@@ -146,7 +146,8 @@ test('T01–T16, T19: mobile menu, two games, 67 markets, bets, committed broadc
   assert.equal(stage.checkpoints[0].lost, 1);
   assert.equal(stage.checkpoints[0].totalPayout, stage.bets.find(({ state }) => state === 'WON').potential);
   assert.equal(settled.profile.wallet.reserved, 0n);
-  const durable = await stored(page, true);
+  assert.deepEqual(settled.profile.pendingReveal, { tournament: id, stage: 0, match: 3 });
+  const { pendingReveal, ...durable } = settled.profile;
 
   await page.setViewportSize({ width: 844, height: 390 });
   const field = await page.locator('#pitch').boundingBox();
@@ -168,7 +169,9 @@ test('T01–T16, T19: mobile menu, two games, 67 markets, bets, committed broadc
   assert.equal(await page.locator('[data-bet-state=LOST]').count(), 1);
   await page.getByRole('button', { name: `Смотреть: ${pair}` }).click();
   await shown(page, '#status', 'Показ пропущен');
-  assert.equal(await stored(page, true), durable);
+  const revealed = await stored(page);
+  assert.deepEqual(revealed.profile, durable);
+  assert.deepEqual(revealed.journal, settled.journal);
   await page.click('#watch-summary');
   await page.click('#current-stage');
   await page.click('#start-stage');
@@ -231,4 +234,107 @@ test('T03–T05, T10, T12–T18: both championships finish in the UI, history an
   await restored.click('[data-tab=history]');
   assert.equal(await restored.getByRole('button', { name: 'Открыть', exact: true }).count(), 2);
   assert.equal(await stored(restored, true), buffer.toString());
+});
+
+test('B004-D01: a pending broadcast masks the committed payout across games, routes, tabs and reload', async (t) => {
+  const page = await open(t, { width: 1100, height: 800 });
+  await page.click('.masthead [data-view=football]');
+  await page.click('[data-format=world]');
+  await page.click('#prepare-stage');
+  await bet(page, 'score:0:0', 500_000, 500_000);
+  await bet(page, 'over:0.5', 500_000, 1_000_000);
+  await page.click('#start-stage');
+  await shown(page, '#status', 'В эфире');
+  await getWallet(page, 'balance', 0);
+  await getWallet(page, 'available', 0);
+  await getWallet(page, 'reserved', 0);
+  await getWallet(page, 'capital', 0);
+  const watch = page.url();
+  const committed = await stored(page);
+  const id = committed.profile.active;
+  assert.ok(committed.profile.wallet.balance > 0n);
+  assert.deepEqual(committed.profile.pendingReveal, { tournament: id, stage: 0, match: 0 });
+
+  await page.click('#watch-summary');
+  await page.waitForSelector('#resume-stage-broadcast');
+  assert.equal(await page.locator('#match-results, [data-tab=history], [data-tab=tables], #champion').count(), 0);
+  const access = await page.evaluate(async (id) => {
+    const { createCasino } = await import('/finance/casino.mjs');
+    const casino = await createCasino('local');
+    const rejects = (action) => action().then(() => false, () => true);
+    try {
+      return {
+        summary: await rejects(() => casino.stageSummary(id, 0)),
+        export: await rejects(() => casino.exportBackup()),
+        otherMatch: await rejects(() => casino.broadcastMatch(id, 0, 1)),
+        nextStage: await rejects(() => casino.start(id, 1, { skip: true })),
+        spin: await rejects(() => casino.royalSpin(25, 10)),
+        start: await casino.start(id, 0, { watchMatch: 0 }),
+      };
+    } finally { casino.close(); }
+  }, id);
+  assert.deepEqual(access, { summary: true, export: true, otherMatch: true, nextStage: true, spin: true,
+    start: { tournament: id, stage: 0, match: 0 } });
+  assert.deepEqual((await stored(page)).journal, committed.journal);
+
+  await page.click('.masthead [data-view=menu]');
+  await getWallet(page, 'balance', 0);
+  const other = await page.context().newPage();
+  await other.goto(origin + '/index.html?view=family');
+  await getWallet(other, 'balance', 0);
+  await other.waitForFunction(() => document.getElementById('account').textContent.includes('Баланс: $0'));
+  assert.ok(await other.locator('#spin').isDisabled());
+  assert.ok(await other.locator('#loan').isEnabled());
+  other.on('dialog', (dialog) => dialog.accept());
+  await other.click('#loan');
+  await getWallet(other, 'balance', 1_000_000);
+  const history = (await other.locator('#history').textContent()).replace(/\s/g, '');
+  assert.match(history, /баланс1000000\|долг1000000/);
+  assert.equal((await stored(other)).profile.wallet.balance, committed.profile.wallet.balance + 1_000_000n);
+  await other.close();
+
+  await page.goto(watch.replace('match=0', 'match=1'));
+  await page.waitForSelector('#resume-stage-broadcast');
+  assert.equal(await page.locator('#pitch').count(), 0);
+  await page.click('#resume-stage-broadcast');
+  await shown(page, '#play', 'Продолжить');
+  await page.reload();
+  await shown(page, '#play', 'Продолжить');
+  await getWallet(page, 'balance', 1_000_000);
+  await page.click('#skip');
+  await getWallet(page, 'balance', Number(committed.profile.wallet.balance + 1_000_000n));
+  await page.click('#watch-summary');
+  await page.waitForSelector('#match-results');
+  assert.equal(await page.locator('[data-bet-state=WON]').count(), 1);
+  const revealed = await stored(page);
+  assert.equal(revealed.profile.pendingReveal, undefined);
+  assert.deepEqual(revealed.journal.slice(0, -1), committed.journal);
+  assert.equal(revealed.journal.at(-1).type, 'LOAN');
+});
+
+test('B004-D01/D02: natural playback reveals once, and the team UI omits UNP', async (t) => {
+  const page = await open(t, { width: 1000, height: 800 });
+  await page.clock.install();
+  await page.click('.masthead [data-view=football]');
+  await page.click('[data-format=world]');
+  await page.click('[data-tab=teams]');
+  assert.deepEqual(await page.locator('#football-content th').allTextContents(), ['Команда', 'ATK', 'DEF', 'STB', 'FRM']);
+  assert.equal(await page.locator('#football-content tbody tr').count(), 48);
+  assert.doesNotMatch(await page.locator('#football-content').textContent(), /UNP|25–90/);
+  const initial = await stored(page);
+  assert.deepEqual(initial.profile.tournaments[initial.profile.active].sport.teams.Russia.UNP, [25, 90]);
+  await page.click('[data-tab=matches]');
+  await page.click('#start-stage');
+  await shown(page, '#status', 'В эфире');
+  const before = await stored(page);
+  assert.ok(before.profile.pendingReveal);
+  await page.clock.fastForward(251_000);
+  await shown(page, '#status', 'Матч завершён');
+  await shown(page, '#watch-summary', 'К итогам');
+  const complete = await stored(page);
+  assert.equal(complete.profile.pendingReveal, undefined);
+  assert.deepEqual(complete.journal, before.journal);
+  await page.reload();
+  await shown(page, '#status', 'Матч завершён');
+  assert.deepEqual(await stored(page), complete);
 });
