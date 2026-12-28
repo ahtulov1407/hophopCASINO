@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import test from 'node:test';
-import { runInNewContext } from 'node:vm';
+import { mountRoyal } from '../royal-ui.mjs';
 import {
   advanceStage, calculateMarkets, createTournament, lockMatch, parseTeams, prepareStage,
   simulateMatch, strength, tournamentTables,
@@ -366,11 +366,11 @@ test('Production Web Crypto path prepares and advances a stage without injected 
   assert.ok(Number.isInteger(UNP) && UNP >= 25 && UNP <= 90);
 });
 
-test('Royal Family smoke: launch, spin, virtual loan and repayment write their history', () => {
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  const script = html.match(/<script>([\s\S]+?)<\/script>/)[1];
+test('Royal Family smoke: launch, spin, virtual loan and repayment use the wallet', async () => {
   const nodes = new Map();
-  const storage = new Map();
+  const calls = [];
+  const history = [];
+  const wallet = { balance: 1_000_000n, available: 1_000_000n, capital: 1_000_000n, debt: 0n };
   const getElementById = (id) => {
     if (!nodes.has(id)) nodes.set(id, {
       value: id === 'mode' ? '25' : '',
@@ -379,17 +379,35 @@ test('Royal Family smoke: launch, spin, virtual loan and repayment write their h
     });
     return nodes.get(id);
   };
-  runInNewContext(script, {
-    window: {}, crypto: globalThis.crypto,
-    document: { getElementById, createElement: () => ({}) }, Option: class {},
-    localStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) },
+  function log(type, balance) {
+    history.push({ at: '2026-12-28', type, delta: { balance }, totals: wallet });
+  }
+  await mountRoyal({
+    royalAccount: async () => ({ wallet, history }),
+    async royalLoan() {
+      calls.push('loan');
+      wallet.debt = 1_000_000n;
+      log('LOAN', 1_000_000n);
+    },
+    async royalRepay(amount) {
+      calls.push(['repay', amount]);
+      wallet.debt -= amount;
+      log('REPAYMENT', -amount);
+    },
+    async royalSpin(lines, stake) {
+      calls.push(['spin', lines, stake]);
+      log('GAME_DEBIT', -BigInt(lines * stake));
+      return { board: Array(40).fill(0), payout: 0n, legend: false };
+    },
+  }, {
+    document: { getElementById, createElement: () => ({}) },
     confirm: () => true, prompt: () => '1',
   });
   assert.equal(nodes.get('board').children.length, 40);
-  nodes.get('loan').onclick();
-  nodes.get('repay').onclick();
-  nodes.get('spin').onclick();
-  const { history, debt } = JSON.parse(storage.get('royal-family-v1-local'));
-  assert.deepEqual(history.map(({ type }) => type), ['Заём', 'Погашение', 'Вращение']);
-  assert.equal(debt, 999999);
+  await nodes.get('loan').onclick();
+  await nodes.get('repay').onclick();
+  await nodes.get('spin').onclick();
+  assert.deepEqual(calls, ['loan', ['repay', 1n], ['spin', 25, 10]]);
+  assert.match(nodes.get('history').textContent, /Вращение[\s\S]+Погашение[\s\S]+Заём/);
+  assert.equal(wallet.debt, 999999n);
 });
