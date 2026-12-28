@@ -1,10 +1,10 @@
-import { createCasino } from './finance/casino.mjs';
 import { royalCost, royalDraw, stakes, symbols } from './royal-family.mjs';
 
 const fmt = (n) => n.toLocaleString('ru-RU');
 
 export async function mountRoyal(casino, {
   document: doc = document, confirm: ask = globalThis.confirm, prompt: input = globalThis.prompt,
+  onWallet = () => {},
 } = {}) {
   const $ = (id) => doc.getElementById(id);
   for (const value of stakes) {
@@ -33,6 +33,7 @@ export async function mountRoyal(casino, {
       return;
     }
     const { balance, available, debt, capital } = account.wallet;
+    onWallet(account.wallet);
     $('account').textContent = `Баланс: $${fmt(balance)} | Долг: $${fmt(debt)} | Капитал: $${fmt(capital)}`;
     $('spin').disabled = available < cost;
     $('loan').disabled = balance > 1_000_000n;
@@ -87,19 +88,11 @@ export async function mountRoyal(casino, {
   $('mode').onchange = $('stake').onchange = render;
   show(royalDraw());
   render();
-  account = await casino.royalAccount();
-  $('storage').textContent = 'Сохранено на этом устройстве';
-  render();
-}
-
-if (typeof window !== 'undefined') {
-  const telegram = window.Telegram?.WebApp;
-  telegram?.ready();
-  telegram?.expand();
-  createCasino(String(telegram?.initDataUnsafe?.user?.id || 'local'))
-    .then((casino) => mountRoyal(casino))
-    .catch((error) => {
-      for (const id of ['spin', 'loan', 'repay']) document.getElementById(id).disabled = true;
-      document.getElementById('storage').textContent = `Кошелёк недоступен: ${error.message}`;
-    });
+  async function refresh() {
+    account = await casino.royalAccount();
+    $('storage').textContent = 'Сохранено на этом устройстве';
+    render();
+  }
+  await refresh();
+  return { refresh };
 }

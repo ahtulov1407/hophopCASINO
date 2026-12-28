@@ -14,6 +14,16 @@ export function validateProfile(profile, wallet, entries) {
     profile.journalHead.seal === entries.at(-1).seal);
   assert(record(profile.tournaments));
   assert(profile.active === null || Object.hasOwn(profile.tournaments, profile.active));
+  if (profile.pendingReveal !== undefined) {
+    const pending = profile.pendingReveal;
+    assert(record(pending) && typeof pending.tournament === 'string' && pending.tournament === profile.active &&
+      Number.isInteger(pending.stage) && pending.stage >= 0 && Number.isInteger(pending.match) && pending.match >= 0);
+    const { sport, checkpoints } = profile.tournaments[pending.tournament];
+    const checkpoint = checkpoints[pending.stage];
+    assert(pending.stage === sport.cursor - 1 && checkpoint && !checkpoint.skipped &&
+      sport.stages[pending.stage]?.results?.[pending.match] && money(checkpoint.totalPayout) &&
+      wallet.available >= checkpoint.totalPayout);
+  }
   const source = entries[0].type === 'MIGRATION';
   assert(source === Boolean(profile.archive));
   if (source) {
