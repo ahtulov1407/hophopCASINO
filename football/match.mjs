@@ -68,15 +68,17 @@ export function penalties(first, second, rng = random) {
 export function simulateMatch([first, second], knockout, rng = random) {
   const rates = [intensity(goalModel(first, second), rng), intensity(goalModel(second, first), rng)];
   const regulation = rates.map((rate) => poisson(rate, rng));
-  const result = { rates, regulation, extraTime: null, penalties: null, winner: null };
-  let decidedBy = regulation;
+  const result = {
+    rates, regulation, extraTime: null, finalScore: [...regulation], penalties: null, winner: null,
+  };
   if (knockout && regulation[0] === regulation[1]) {
-    result.extraTime = decidedBy = rates.map((rate) => poisson(rate / 3, rng));
-    if (decidedBy[0] === decidedBy[1]) {
+    result.extraTime = rates.map((rate) => poisson(rate / 3, rng));
+    result.finalScore = regulation.map((goals, side) => goals + result.extraTime[side]);
+    if (result.finalScore[0] === result.finalScore[1]) {
       result.penalties = penalties(first, second, rng);
-      decidedBy = result.penalties.goals;
     }
   }
+  const decidedBy = result.penalties?.goals ?? result.finalScore;
   if (decidedBy[0] !== decidedBy[1]) result.winner = decidedBy[0] > decidedBy[1] ? 0 : 1;
   return result;
 }

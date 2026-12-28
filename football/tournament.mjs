@@ -69,12 +69,14 @@ function qualify(state) {
 
 export function advanceStage(state, { skip = false, rng = random } = {}) {
   if (!state.stages[state.cursor]) return state;
-  state = prepareStage(state, rng);
+  if (!skip) state = prepareStage(state, rng);
   const stage = state.stages[state.cursor];
+  const lockedMatches = stage.prepared?.map(({ locked }) => locked) ??
+    stage.fixtures.map(([a, b]) => lockMatch(state.teams[a], state.teams[b], rng));
   const knockout = !league(stage);
   const teams = { ...state.teams };
   const results = stage.fixtures.map((names, i) => {
-    const { locked } = stage.prepared[i];
+    const locked = lockedMatches[i];
     const result = simulateMatch(locked, knockout, rng);
     for (const [side, name] of names.entries()) {
       const outcome = result.winner === null ? 0 : result.winner === side ? 1 : -1;

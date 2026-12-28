@@ -130,6 +130,52 @@ test('Knockout extra time, early penalty decision, sudden death and scores above
   assert.deepEqual(high.regulation, [12, 0]);
 });
 
+test('Knockout finalScore includes extra time and excludes shootout goals', () => {
+  const team = { ATK: 75, DEF: 75, STB: 100, FRM: 75, UNP: 25 };
+  const tied = [...Array(6).fill(0.5), 0, 0.9, 0, 0.9];
+  const wonInExtraTime = simulateMatch([team, team], true,
+    fromSequence(...tied, 0.9, 0, 0, 0.9));
+  assert.deepEqual(wonInExtraTime.regulation, [1, 1]);
+  assert.deepEqual(wonInExtraTime.extraTime, [0, 2]);
+  assert.deepEqual(wonInExtraTime.finalScore, [1, 3]);
+  assert.equal(wonInExtraTime.penalties, null);
+  assert.equal(wonInExtraTime.winner, 1);
+  const wonOnPenalties = simulateMatch([team, team], true,
+    fromSequence(...tied, 0, 0.9, 0, 0.9, 0, 0.9, 0, 0.9, 0, 0.9));
+  assert.deepEqual(wonOnPenalties.regulation, [1, 1]);
+  assert.deepEqual(wonOnPenalties.extraTime, [1, 1]);
+  assert.deepEqual(wonOnPenalties.finalScore, [2, 2]);
+  assert.deepEqual(wonOnPenalties.penalties, { goals: [3, 0], kicks: [3, 3] });
+  assert.equal(wonOnPenalties.winner, 0);
+  const regulationOnly = simulateMatch([team, team], false, fromSequence(...tied));
+  assert.deepEqual(regulationOnly.finalScore, [1, 1]);
+  assert.equal(regulationOnly.extraTime, null);
+  assert.equal(regulationOnly.penalties, null);
+  assert.equal(regulationOnly.winner, null);
+  assert.deepEqual(JSON.parse(JSON.stringify(wonOnPenalties)), wonOnPenalties);
+});
+
+test('Skipping an unprepared or a restored prepared stage never calculates markets', (t) => {
+  const initial = createTournament('world', roster.world, seeded(37));
+  const prepared = prepareStage(initial, seeded(42));
+  const restored = JSON.parse(JSON.stringify(prepared));
+  assert.deepEqual(restored, prepared);
+  assert.equal(restored.stages[0].prepared[0].markets.length, 67);
+  const oddsFormatting = t.mock.method(Number.prototype, 'toFixed');
+  const unpreparedResult = advanceStage(initial, { skip: true, rng: seeded(42) });
+  const preparedResult = advanceStage(restored, { skip: true, rng: seeded(7) });
+  assert.equal(oddsFormatting.mock.callCount(), 0);
+  assert.equal(unpreparedResult.stages[0].results.length, 24);
+  assert.equal(preparedResult.stages[0].results.length, 24);
+  for (const [i, match] of preparedResult.stages[0].results.entries()) {
+    assert.deepEqual(match.locked, restored.stages[0].prepared[i].locked);
+  }
+  assert.deepEqual(preparedResult.stages[0].results.map(({ locked }) => locked),
+    unpreparedResult.stages[0].results.map(({ locked }) => locked));
+  advanceStage(initial, { rng: seeded(42) });
+  assert.equal(oddsFormatting.mock.callCount(), 24 * 67);
+});
+
 for (const [format, sizes] of [
   ['world', [24, 24, 24, 16, 8, 4, 2, 1, 1]],
   ['champions', [18, 18, 18, 18, 18, 18, 18, 18, 8, 8, 4, 2, 1]],
@@ -199,6 +245,29 @@ for (const [format, sizes] of [
     } else assert.equal(state.thirdPlace, null);
     assert.equal(advanceStage(state, { rng: fromSequence() }), state);
     assert.deepEqual(JSON.parse(JSON.stringify(state)), state);
+  });
+
+  test(`${format}: all-skipped tournament matches normal play after restoring JSON`, () => {
+    const initial = createTournament(format, roster[format], seeded(72));
+    let normal = initial;
+    let skipped = initial;
+    for (const [i, size] of sizes.entries()) {
+      normal = advanceStage(normal, { rng: seeded(420 + i) });
+      skipped = advanceStage(skipped, { skip: true, rng: seeded(420 + i) });
+      skipped = JSON.parse(JSON.stringify(skipped));
+      const { skipped: skippedFlag, ...stage } = skipped.stages[i];
+      assert.equal(skippedFlag, true);
+      assert.equal(stage.results.length, size);
+      assert.deepEqual({ ...stage, skipped: false }, normal.stages[i]);
+      assert.deepEqual(skipped.teams, normal.teams);
+      assert.deepEqual(skipped.qualification, normal.qualification);
+      assert.deepEqual(tournamentTables(skipped), tournamentTables(normal));
+      assert.deepEqual(skipped.stages[i + 1], normal.stages[i + 1]);
+    }
+    assert.equal(skipped.cursor, sizes.length);
+    assert.ok(skipped.champion);
+    assert.equal(skipped.champion, normal.champion);
+    assert.equal(skipped.thirdPlace, normal.thirdPlace);
   });
 }
 
