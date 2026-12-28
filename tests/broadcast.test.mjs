@@ -143,6 +143,120 @@ test('T10–T12: trajectories, goal-line crossing and shirt contrast for all 84 
   }
 });
 
+function sceneAt(events) {
+  const scene = sceneFor(events);
+  return (time) => structuredClone(scene(time, eventIndex(events, time)));
+}
+
+const separation = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const kickoff = { at: 0, type: 'KICK_OFF', side: 0, owner: 0, ball: [52.5, 34] };
+
+test('R01: a stationary ball and a dribble retain the same nearby owner', () => {
+  const at = sceneAt([
+    kickoff,
+    { at: 4, type: 'ATTACK', side: 0, owner: 0, ball: [59, 38] },
+    { at: 7, type: 'OFFSIDE', side: 0, owner: 0, ball: [59, 38] },
+    { at: 7.55, type: 'FREE_KICK', side: 1, owner: 1, ball: [59, 38] },
+  ]);
+  const start = at(0);
+  for (const time of [1, 2.6, 3.2, 3.45, 3.7, 3.99, 4, 5, 6, 7, 7.25, 7.549]) {
+    const snapshot = at(time);
+    assert.equal(snapshot.owner, start.owner);
+    assert.equal(snapshot.receiver, null);
+    assert.ok(separation(snapshot.players[snapshot.owner], snapshot.ball) <= 1.66);
+  }
+  assert.deepEqual(at(5).players[start.owner], at(7.549).players[start.owner]);
+  const freeKick = at(7.55);
+  assert.equal(Math.floor(freeKick.owner / 11), 1);
+  assert.ok(separation(freeKick.players[freeKick.owner], freeKick.ball) <= 1.66);
+});
+
+test('R01: a receiver runs to the incoming pass and takes possession at arrival', () => {
+  const at = sceneAt([
+    kickoff,
+    { at: 4, type: 'PASS', side: 0, owner: 0, ball: [69.5, 28] },
+    { at: 8, type: 'ATTACK', side: 0, owner: 0, ball: [74, 30] },
+  ]);
+  const sender = at(0).owner;
+  const release = 4 - 1.35;
+  const flight = at(3.325);
+  const receiver = flight.receiver;
+  assert.equal(flight.owner, null);
+  assert.notEqual(receiver, null);
+  assert.notEqual(receiver, sender);
+  assert.equal(Math.floor(receiver / 11), 0);
+  assert.deepEqual(at(release - 0.001).players[sender], at(0).players[sender]);
+  // The R00 ball curve reaches precisely the same midway position and endpoint.
+  assert.ok(separation(flight.ball, [61, 31]) < 1e-8);
+  assert.deepEqual(at(4).ball, [69.5, 28]);
+  assert.ok(separation(at(2.6).players[receiver], [69.5, 28]) >
+    separation(at(3.9).players[receiver], [69.5, 28]));
+  assert.equal(at(3.9).receiver, receiver);
+  assert.equal(at(4).owner, receiver);
+  assert.equal(at(4).receiver, null);
+  assert.equal(at(6).owner, receiver);
+  assert.ok(separation(at(4).players[receiver], at(4).ball) <= 1.66);
+  for (const edge of [4 - 2.6, release, 4]) {
+    const [before, after] = [at(edge - 0.001), at(edge + 0.001)];
+    for (let i = 0; i < 22; i++) assert.ok(separation(before.players[i], after.players[i]) < 0.08);
+  }
+});
+
+test('R01: team lines shift coherently and an interception has a stable receiver', () => {
+  const at = sceneAt([
+    kickoff,
+    { at: 4, type: 'ATTACK', side: 0, owner: 0, ball: [58, 42] },
+    { at: 8, type: 'INTERCEPTION', side: 1, owner: 1, ball: [61, 46] },
+    { at: 12, type: 'PASS', side: 1, owner: 1, ball: [48, 38] },
+  ]);
+  const start = at(0);
+  const attacking = at(4);
+  for (const startOfLine of [1, 5]) {
+    const first = attacking.players[startOfLine];
+    assert.ok(first[0] > start.players[startOfLine][0]);
+    assert.ok(first[1] > start.players[startOfLine][1]);
+    for (let i = startOfLine + 1; i < startOfLine + 4; i++) {
+      assert.equal(attacking.players[i][0], first[0]);
+      assert.ok(Math.abs((attacking.players[i][1] - first[1]) -
+        (start.players[i][1] - start.players[startOfLine][1])) < 1e-10);
+    }
+  }
+  const receiving = at(7.4);
+  assert.equal(receiving.owner, null);
+  assert.equal(Math.floor(receiving.receiver / 11), 1);
+  assert.equal(at(8).owner, receiving.receiver);
+  assert.equal(at(9).owner, receiving.receiver);
+  const passReceiver = at(11.4).receiver;
+  for (let time = 0; time <= 11.95; time += 0.05) {
+    const [a, b] = [at(time), at(time + 0.05)];
+    const approaching = time < 8 ? receiving.receiver : passReceiver;
+    for (let i = 0; i < 22; i++) {
+      if ([a.owner, b.owner, a.receiver, b.receiver, approaching].includes(i)) continue;
+      assert.ok(separation(a.players[i], b.players[i]) <= 0.35, `player ${i} at ${time}s`);
+    }
+  }
+  const longAttack = sceneAt([kickoff, { at: 4, type: 'ATTACK', side: 0, owner: 0, ball: [81, 49] }]);
+  assert.notEqual(longAttack(4).owner, longAttack(0).owner);
+  assert.equal(longAttack(3.8).owner, null);
+  assert.equal(longAttack(3.8).receiver, longAttack(4).owner);
+});
+
+test('R01: generated matches maintain possession bounds through shots, corners and restarts', () => {
+  for (const input of [fixture([8, 3]), fixture([2, 2], [1, 0]),
+    fixture([1, 1], [0, 0], { goals: [5, 4], kicks: [5, 5] }, caseKicks)]) {
+    const { events, duration } = createTimeline(input);
+    const scene = sceneFor(events);
+    for (let time = 0; time <= duration; time += 0.05) {
+      const { players, ball, owner, receiver } = scene(time, eventIndex(events, time));
+      if (owner !== null) assert.ok(separation(players[owner], ball) <= 2.5);
+      if (receiver !== null) {
+        assert.equal(owner, null);
+        assert.ok(receiver >= 0 && receiver < 22);
+      }
+    }
+  }
+});
+
 function clock() {
   let tick;
   let time = 0;
